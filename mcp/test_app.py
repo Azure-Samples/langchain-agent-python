@@ -28,7 +28,7 @@ def test_safe_dsn_encodes_password_with_hash():
 
 def test_safe_dsn_preserves_query():
     url = "postgresql://u:p%23w@host:5432/db?sslmode=require"
-    assert _safe_dsn(url).endswith("?sslmode=require")
+    assert _safe_dsn(url) == url
 
 
 def test_safe_dsn_no_userinfo():

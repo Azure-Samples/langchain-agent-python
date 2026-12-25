@@ -55,7 +55,7 @@ The state machine lives in [`agent/app/middleware/steps.py`](agent/app/middlewar
 - An Azure subscription. [Create one for free](https://azure.microsoft.com/free/).
 - [Azure Developer CLI (`azd`)](https://learn.microsoft.com/azure/developer/azure-developer-cli/install-azd).
 - [Azure CLI](https://learn.microsoft.com/cli/azure/install-azure-cli).
-- Python 3.11+ (only required for local development).
+- Python 3.11+ for the deployment hooks and local development.
 - Docker (only required for the full local stack).
 
 The fastest path is to open the repo in **GitHub Codespaces** — every tool above is preinstalled.
@@ -70,14 +70,16 @@ azd auth login
 azd up
 ```
 
-`azd up` provisions Azure OpenAI (with three model deployments: `gpt-5.4-mini` for the main agent, `gpt-5-nano` for middleware utilities, and `text-embedding-3-small` for vector search), a Postgres Flexible Server with pgvector, a Container Apps environment, and the two container images. After the build finishes a postprovision hook seeds the database with the Zava DIY catalogue (~424 products with pre-computed embeddings) and the sales knowledge base (case studies, pricing plans, KB articles).
+`azd up` provisions Azure OpenAI (with three model deployments: `gpt-5.4-mini` for the main agent, `gpt-5-nano` for middleware utilities, and `text-embedding-3-small` for vector search), a Postgres Flexible Server with pgvector, and a Container Apps environment. The postprovision hook seeds the Zava DIY catalog and sales knowledge base, then regenerates product vectors using the deployed embedding model. Azure Container Registry builds both images for deployment.
 
 **Estimated time:** ~10–15 minutes end-to-end on a fresh subscription. Postgres flexible-server creation is the slowest single step (~5–7 minutes); the model deployments, container builds, and seeding fill the rest.
 
 ### Deployment notes
 
 - The default region is `eastus2`. Override with `azd env set AZURE_LOCATION <region>` before `azd up`. The `gpt-5.4-mini` and `gpt-5-nano` deployments need a region that has both available (e.g. `eastus2`, `swedencentral`).
-- The postprovision hook adds your current public IP to the Postgres firewall so it can run the seeders. Re-run the hook from a different network with `azd hooks run postprovision`.
+- If the default PostgreSQL SKU is unavailable, run `azd env set POSTGRES_SKU Standard_B2s` before retrying. Azure selects the availability zone. To change the PostgreSQL region, set `POSTGRES_LOCATION` in the azd environment.
+- If the embedding deployment hits the regional Standard quota, choose a supported SKU with available quota. For example, run `azd env set AZURE_OPENAI_EMBEDDING_SKU GlobalStandard` before deploying.
+- The postprovision hook adds your current public IP to the PostgreSQL firewall while it runs the seeders and removes the rule at the end. Run `azd hooks run postprovision` to retry seeding.
 - The first `azd up` builds two container images with `uv`. Subsequent `azd deploy <service>` rebuilds for a single service take ~30–60 seconds.
 
 When it finishes you'll see something like:
@@ -87,7 +89,6 @@ When it finishes you'll see something like:
 
 🌐 Web chat:   https://ca-agent-<id>.<region>.azurecontainerapps.io/
    Health:     https://ca-agent-<id>.<region>.azurecontainerapps.io/api/health
-   MCP Server: https://ca-mcp-<id>.<region>.azurecontainerapps.io/mcp
 ```
 
 Open the web chat URL and try:
@@ -177,11 +178,10 @@ The agent talks to this server over the `streamable_http` MCP transport — no s
 
 ### 3. Authentication — Entra ID end to end
 
-Every cross-service hop uses Managed Identity:
+The Container Apps use a user-assigned managed identity to call Azure OpenAI.
 
 - The agent's container has a user-assigned identity granted **Cognitive Services User** on the Azure OpenAI account.
-- The MCP server's container uses the same identity to authenticate to **Azure Database for PostgreSQL** and to **Azure OpenAI** (for embedding queries).
-- There are no client secrets, connection strings with passwords, or API keys committed to the repo or stored in Container Apps env vars.
+- The MCP server's container uses the same identity for Azure OpenAI embedding queries. It gets the PostgreSQL connection string from a Container Apps secret. The provisioning hook generates the password and saves it in the local azd environment for reuse.
 
 ### 4. Infrastructure — Bicep + `azd`
 
@@ -204,6 +204,8 @@ You have two options. Both assume you've run `azd up` at least once so Azure Ope
 # Pull the deployed environment values
 azd env get-values > .env.local
 echo "MCP_SERVER_URL=http://localhost:8000" >> .env.local
+# In .env.local, add POSTGRES_URL using POSTGRES_ADMIN_PASSWORD, POSTGRES_HOST and POSTGRES_DATABASE.
+# Format: postgresql://pgadmin:<password>@<host>:5432/<database>?sslmode=require
 
 # Terminal 1 — MCP server
 cd mcp && source ../.env.local && python app.py

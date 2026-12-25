@@ -31,7 +31,7 @@ import os
 import re
 from pathlib import Path
 from typing import Any
-from urllib.parse import quote
+from urllib.parse import quote, unquote
 
 import asyncpg
 from dotenv import load_dotenv
@@ -218,7 +218,7 @@ def _safe_dsn(url: str) -> str:
     if not m:
         return url
     scheme, user, password, rest = m.groups()
-    return f"{scheme}{quote(user, safe='')}:{quote(password, safe='')}@{rest}"
+    return f"{scheme}{quote(unquote(user), safe='')}:{quote(unquote(password), safe='')}@{rest}"
 
 
 CREATE_SQL = """

@@ -57,13 +57,8 @@ async def regenerate_embeddings():
 
     # Connect to database
     logger.info("Connecting to database...")
-    conn = await asyncpg.connect(
-        user="postgres",
-        password="postgres",
-        host="localhost",
-        port=5432,
-        database="zava",
-    )
+    postgres_url = os.getenv("POSTGRES_URL", "postgresql://postgres:postgres@localhost:5432/zava")
+    conn = await asyncpg.connect(postgres_url)
 
     # Get all products with their descriptions
     logger.info("Fetching products...")
@@ -129,13 +124,7 @@ async def regenerate_embeddings():
 
     # Verify by testing a search
     logger.info("\nVerifying with test search for 'hammers'...")
-    conn = await asyncpg.connect(
-        user="postgres",
-        password="postgres",
-        host="localhost",
-        port=5432,
-        database="zava",
-    )
+    conn = await asyncpg.connect(postgres_url)
 
     # Get embedding for 'hammers'
     response = await client.embeddings.create(input="hammers", model=embedding_model)

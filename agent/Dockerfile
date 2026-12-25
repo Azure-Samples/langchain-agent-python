@@ -11,8 +11,7 @@ ENV PYTHONUNBUFFERED=1 \
     UV_LINK_MODE=copy
 
 COPY requirements.txt .
-RUN --mount=type=cache,target=/root/.cache/uv \
-    uv pip install --system -r requirements.txt
+RUN uv pip install --system --no-cache -r requirements.txt
 
 # Package layout:
 #   /app/app/         (the Python package: agent.py, main.py, middleware/, tools/, prompts/)

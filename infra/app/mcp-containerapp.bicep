@@ -5,6 +5,7 @@ param tags object = {}
 param identityName string
 param containerAppsEnvironmentName string
 param containerRegistryName string
+@secure()
 param postgresConnectionString string
 param openAiEndpoint string
 param embeddingDeployment string = 'text-embedding-ada-002'
@@ -54,8 +55,14 @@ resource app 'Microsoft.App/containerApps@2023-05-01' = {
     environmentId: containerAppsEnvironment.id
     configuration: {
       activeRevisionsMode: 'Single'
+      secrets: [
+        {
+          name: 'postgres-url'
+          value: postgresConnectionString
+        }
+      ]
       ingress: {
-        external: true
+        external: false
         targetPort: 8000
         transport: 'http'
         allowInsecure: false
@@ -79,7 +86,7 @@ resource app 'Microsoft.App/containerApps@2023-05-01' = {
           env: [
             {
               name: 'POSTGRES_URL'
-              value: postgresConnectionString
+              secretRef: 'postgres-url'
             }
             {
               name: 'AZURE_OPENAI_ENDPOINT'

@@ -11,6 +11,12 @@
     "postgresLocation": {
       "value": "${POSTGRES_LOCATION=eastus2}"
     },
+    "postgresSkuName": {
+      "value": "${POSTGRES_SKU=Standard_B1ms}"
+    },
+    "postgresAdminPassword": {
+      "value": "${POSTGRES_ADMIN_PASSWORD}"
+    },
     "principalId": {
       "value": "${AZURE_PRINCIPAL_ID}"
     },
@@ -22,6 +28,9 @@
     },
     "openAiModelVersion": {
       "value": "2026-03-17"
+    },
+    "openAiEmbeddingSkuName": {
+      "value": "${AZURE_OPENAI_EMBEDDING_SKU=Standard}"
     },
     "mcpServerExists": {
       "value": "${MCP_SERVER_EXISTS=false}"
