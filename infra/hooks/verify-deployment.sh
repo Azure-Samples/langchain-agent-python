@@ -4,8 +4,12 @@ set -euo pipefail
 
 agent_url=$(azd env get-value AGENT_URL)
 health_url="${agent_url%/}/api/health"
+python=python3
+case "$OSTYPE" in
+    msys*|cygwin*) python=python ;;
+esac
 
-curl --fail --silent --show-error "$health_url" | python3 -c '
+curl --fail --silent --show-error "$health_url" | "$python" -c '
 import json
 import sys
 
