@@ -10,12 +10,13 @@ Usage:
 
 Requirements:
     - POSTGRES_URL environment variable set
-    - product_data.json and reference_data.json in data/ folder
+    - products_pregenerated.json, customers_pregenerated.json, and orders_pregenerated.json in data/
 
 Data Files:
     Download from: https://github.com/microsoft/aitour26-WRK540-unlock-your-agents-potential-with-model-context-protocol/tree/main/data/database
 """
 
+import argparse
 import asyncio
 import json
 import logging
@@ -24,6 +25,7 @@ import re
 import sys
 from datetime import datetime
 from pathlib import Path
+from urllib.parse import unquote
 
 import asyncpg
 
@@ -44,7 +46,7 @@ def parse_postgres_url(url: str) -> dict:
         user, password, host, port, database, _, params = match.groups()
         result = {
             "user": user,
-            "password": password,
+            "password": unquote(password),
             "host": host,
             "port": int(port),
             "database": database,
@@ -57,7 +59,7 @@ def parse_postgres_url(url: str) -> dict:
                     if key == "sslmode":
                         result["ssl"] = value
         return result
-    raise ValueError(f"Invalid PostgreSQL URL format: {url}")
+    raise ValueError("Invalid PostgreSQL URL format")
 
 
 class DatabaseGenerator:
@@ -950,7 +952,10 @@ class DatabaseGenerator:
 
 
 async def main():
-    """Main execution function."""
+    """Load the demo data, optionally preserving an existing retail schema."""
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--if-missing", action="store_true", help="Initialize only when the retail schema is absent.")
+    args = parser.parse_args()
     logger.info("=" * 60)
     logger.info("Zava Sales Database Generator")
     logger.info("=" * 60)
@@ -987,93 +992,100 @@ async def main():
 
     try:
         await generator.connect()
-        await generator.create_schema()
+        async with generator.conn.transaction():
+            if args.if_missing:
+                # Serialize bootstrapping and retain already provisioned data.
+                await generator.conn.execute("SELECT pg_advisory_xact_lock(hashtext('zava-retail-seed'))")
+                if await generator.conn.fetchval("SELECT to_regnamespace('retail') IS NOT NULL"):
+                    logger.info("Retaining the existing retail schema.")
+                    return
+            await generator.create_schema()
 
-        # Load products from pre-generated JSON (includes embeddings)
-        logger.info("📦 Loading products from pre-generated data...")
+            # Load products from pre-generated JSON (includes embeddings)
+            logger.info("📦 Loading products from pre-generated data...")
 
-        # First, extract and load categories/types from products
-        logger.info("Loading products JSON to extract categories and types...")
-        with open(products_json) as f:
-            products_data = json.load(f)
+            # First, extract and load categories/types from products
+            logger.info("Loading products JSON to extract categories and types...")
+            with open(products_json) as f:
+                products_data = json.load(f)
 
-        # Extract unique categories and types
-        categories = {}
-        for product in products_data:
-            cat_name = product.get("category_name", "UNCATEGORIZED")
-            type_name = product.get("type_name", "GENERAL")
-            if cat_name not in categories:
-                categories[cat_name] = set()
-            categories[cat_name].add(type_name)
+            # Extract unique categories and types
+            categories = {}
+            for product in products_data:
+                cat_name = product.get("category_name", "UNCATEGORIZED")
+                type_name = product.get("type_name", "GENERAL")
+                if cat_name not in categories:
+                    categories[cat_name] = set()
+                categories[cat_name].add(type_name)
 
-        # Load categories
-        logger.info(f"Loading {len(categories)} categories...")
-        for category_name in categories.keys():
-            await generator.conn.execute(
-                "INSERT INTO retail.categories (category_name, description) VALUES ($1, $2) ON CONFLICT (category_name) DO NOTHING",
-                category_name,
-                "",
-            )
-
-        # Load product types
-        logger.info("Loading product types...")
-        for category_name, type_names in categories.items():
-            cat_id = await generator.conn.fetchval(
-                "SELECT category_id FROM retail.categories WHERE category_name = $1",
-                category_name,
-            )
-            for type_name in type_names:
+            # Load categories
+            logger.info(f"Loading {len(categories)} categories...")
+            for category_name in categories.keys():
                 await generator.conn.execute(
-                    "INSERT INTO retail.product_types (category_id, type_name) VALUES ($1, $2) ON CONFLICT (category_id, type_name) DO NOTHING",
-                    cat_id,
-                    type_name,
+                    "INSERT INTO retail.categories (category_name, description) VALUES ($1, $2) ON CONFLICT (category_name) DO NOTHING",
+                    category_name,
+                    "",
                 )
 
-        logger.info("✅ Categories and types loaded")
+            # Load product types
+            logger.info("Loading product types...")
+            for category_name, type_names in categories.items():
+                cat_id = await generator.conn.fetchval(
+                    "SELECT category_id FROM retail.categories WHERE category_name = $1",
+                    category_name,
+                )
+                for type_name in type_names:
+                    await generator.conn.execute(
+                        "INSERT INTO retail.product_types (category_id, type_name) VALUES ($1, $2) ON CONFLICT (category_id, type_name) DO NOTHING",
+                        cat_id,
+                        type_name,
+                    )
 
-        # Now load products from JSON
-        await generator.load_products_from_json(products_json)
+            logger.info("✅ Categories and types loaded")
 
-        # Create stores for order foreign keys
-        # Orders reference store_ids 1-8, so we need to create these stores
-        logger.info("Creating stores...")
-        store_locations = [
-            (1, "Zava Retail Seattle", "Seattle", "physical"),
-            (2, "Zava Retail Portland", "Portland", "physical"),
-            (3, "Zava Retail San Francisco", "San Francisco", "physical"),
-            (4, "Zava Retail Los Angeles", "Los Angeles", "physical"),
-            (5, "Zava Retail Denver", "Denver", "physical"),
-            (6, "Zava Retail Chicago", "Chicago", "physical"),
-            (7, "Zava Retail New York", "New York", "physical"),
-            (8, "Zava Online", "Online", "online"),
-        ]
-        for store_id, store_name, location, store_type in store_locations:
-            await generator.conn.execute(
-                """
-                INSERT INTO retail.stores (store_id, store_name, location, store_type)
-                VALUES ($1, $2, $3, $4)
-                ON CONFLICT (store_id) DO NOTHING
-                """,
-                store_id,
-                store_name,
-                location,
-                store_type,
-            )
-        logger.info(f"✅ Created {len(store_locations)} stores")
+            # Now load products from JSON
+            await generator.load_products_from_json(products_json)
 
-        # Load customers and orders from pre-generated data
-        logger.info("📦 Loading customers and orders from pre-generated data...")
-        await generator.load_customers_from_json(customers_json)
-        await generator.load_orders_from_json(orders_json)
+            # Create stores for order foreign keys
+            # Orders reference store_ids 1-8, so we need to create these stores
+            logger.info("Creating stores...")
+            store_locations = [
+                (1, "Zava Retail Seattle", "Seattle", "physical"),
+                (2, "Zava Retail Portland", "Portland", "physical"),
+                (3, "Zava Retail San Francisco", "San Francisco", "physical"),
+                (4, "Zava Retail Los Angeles", "Los Angeles", "physical"),
+                (5, "Zava Retail Denver", "Denver", "physical"),
+                (6, "Zava Retail Chicago", "Chicago", "physical"),
+                (7, "Zava Retail New York", "New York", "physical"),
+                (8, "Zava Online", "Online", "online"),
+            ]
+            for store_id, store_name, location, store_type in store_locations:
+                await generator.conn.execute(
+                    """
+                    INSERT INTO retail.stores (store_id, store_name, location, store_type)
+                    VALUES ($1, $2, $3, $4)
+                    ON CONFLICT (store_id) DO NOTHING
+                    """,
+                    store_id,
+                    store_name,
+                    location,
+                    store_type,
+                )
+            logger.info(f"✅ Created {len(store_locations)} stores")
 
-        await generator.generate_inventory()
+            # Load customers and orders from pre-generated data
+            logger.info("📦 Loading customers and orders from pre-generated data...")
+            await generator.load_customers_from_json(customers_json)
+            await generator.load_orders_from_json(orders_json)
 
-        # Create indexes AFTER loading all data (5-10x faster)
-        await generator.create_indexes()
+            await generator.generate_inventory()
 
-        logger.info("=" * 60)
-        logger.info("✅ Database generation completed successfully!")
-        logger.info("=" * 60)
+            # Create indexes AFTER loading all data (5-10x faster)
+            await generator.create_indexes()
+
+            logger.info("=" * 60)
+            logger.info("✅ Database generation completed successfully!")
+            logger.info("=" * 60)
 
     except Exception as e:
         logger.error(f"❌ Database generation failed: {e}")

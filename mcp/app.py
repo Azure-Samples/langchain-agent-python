@@ -26,7 +26,7 @@ from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Annotated, Optional
-from urllib.parse import quote
+from urllib.parse import quote, unquote
 
 import asyncpg
 import uvicorn
@@ -67,7 +67,7 @@ def _safe_dsn(url: str) -> str:
     if not m:
         return url
     scheme, user, password, rest = m.groups()
-    return f"{scheme}{quote(user, safe='')}:{quote(password, safe='')}@{rest}"
+    return f"{scheme}{quote(unquote(user), safe='')}:{quote(unquote(password), safe='')}@{rest}"
 
 
 # ---- Postgres provider ---------------------------------------------------

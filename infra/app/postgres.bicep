@@ -4,7 +4,6 @@ param location string = resourceGroup().location
 param tags object = {}
 
 @description('PostgreSQL administrator username')
-@secure()
 param administratorLogin string
 
 @description('PostgreSQL administrator password')
@@ -52,7 +51,6 @@ resource postgresServer 'Microsoft.DBforPostgreSQL/flexibleServers@2023-03-01-pr
     highAvailability: {
       mode: 'Disabled'
     }
-    availabilityZone: '1'
   }
 }
 
@@ -69,6 +67,7 @@ resource pgvectorExtension 'Microsoft.DBforPostgreSQL/flexibleServers/configurat
 // Allow SSL enforcement
 resource sslEnforcement 'Microsoft.DBforPostgreSQL/flexibleServers/configurations@2023-03-01-preview' = {
   parent: postgresServer
+  dependsOn: [pgvectorExtension]
   name: 'require_secure_transport'
   properties: {
     value: 'on'
@@ -79,6 +78,7 @@ resource sslEnforcement 'Microsoft.DBforPostgreSQL/flexibleServers/configuration
 // Create database
 resource database 'Microsoft.DBforPostgreSQL/flexibleServers/databases@2023-03-01-preview' = {
   parent: postgresServer
+  dependsOn: [sslEnforcement]
   name: databaseName
   properties: {
     charset: 'UTF8'
@@ -89,6 +89,7 @@ resource database 'Microsoft.DBforPostgreSQL/flexibleServers/databases@2023-03-0
 // Allow Azure services firewall rule
 resource azureServicesFirewallRule 'Microsoft.DBforPostgreSQL/flexibleServers/firewallRules@2023-03-01-preview' = if (allowAzureServices) {
   parent: postgresServer
+  dependsOn: [database]
   name: 'AllowAllAzureServicesAndResourcesWithinAzureIps'
   properties: {
     startIpAddress: '0.0.0.0'
@@ -100,6 +101,7 @@ resource azureServicesFirewallRule 'Microsoft.DBforPostgreSQL/flexibleServers/fi
 resource firewallRules 'Microsoft.DBforPostgreSQL/flexibleServers/firewallRules@2023-03-01-preview' = [
   for (ip, i) in allowedIPs: {
     parent: postgresServer
+    dependsOn: [database]
     name: 'AllowedIP${i}'
     properties: {
       startIpAddress: ip
@@ -116,6 +118,3 @@ output serverName string = postgresServer.name
 
 @description('PostgreSQL database name')
 output databaseName string = database.name
-
-@description('PostgreSQL connection string')
-output connectionString string = 'postgresql://${administratorLogin}:${administratorPassword}@${postgresServer.properties.fullyQualifiedDomainName}:5432/${databaseName}?sslmode=require'
